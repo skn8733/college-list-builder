@@ -36,6 +36,10 @@ function makeCollege(overrides: Partial<College> = {}): College {
     satAverage: 1300,
     inStateTuition: 10000,
     outOfStateTuition: 25000,
+    netPrice: 8000,
+    completionRate: 0.8,
+    medianEarnings: 60000,
+    relevantProgramPercentage: null,
     ...overrides,
   };
 }
@@ -108,6 +112,54 @@ describe("classifyCollege", () => {
 
     const result = classifyCollege(profile, college);
     expect(result.tier).toBe("Safety");
+  });
+});
+
+describe("rationale personalization (buildFitClause)", () => {
+  it("mentions major relevance when the school has a meaningful share of degrees in the mapped category", () => {
+    const profile = makeProfile({ preferredMajors: ["nursing"] });
+    const college = makeCollege({ relevantProgramPercentage: 0.1085 });
+
+    const result = classifyCollege(profile, college);
+
+    expect(result.rationale).toContain("11%");
+    expect(result.rationale).toContain("nursing");
+  });
+
+  it("does not mention major relevance for a tiny (<3%) or unknown program share", () => {
+    const tiny = classifyCollege(
+      makeProfile({ preferredMajors: ["nursing"] }),
+      makeCollege({ relevantProgramPercentage: 0.01 })
+    );
+    expect(tiny.rationale).not.toContain("related to nursing");
+
+    const unknown = classifyCollege(
+      makeProfile({ preferredMajors: ["nursing"] }),
+      makeCollege({ relevantProgramPercentage: null })
+    );
+    expect(unknown.rationale).not.toContain("related to nursing");
+  });
+
+  it("falls back to a target-state mention when major relevance isn't available", () => {
+    const profile = makeProfile({ targetStates: ["CA"], preferredMajors: [] });
+    const college = makeCollege({ state: "CA", relevantProgramPercentage: null });
+
+    const result = classifyCollege(profile, college);
+
+    expect(result.rationale).toContain("one of the requested target states");
+  });
+
+  it("mentions affordability when financial aid is needed and no state/major clause applies", () => {
+    const profile = makeProfile({
+      targetStates: [],
+      preferredMajors: [],
+      financialAidNeed: true,
+    });
+    const college = makeCollege({ state: "TX", inStateTuition: 9000, relevantProgramPercentage: null });
+
+    const result = classifyCollege(profile, college);
+
+    expect(result.rationale).toContain("financial aid need");
   });
 });
 

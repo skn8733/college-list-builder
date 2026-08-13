@@ -7,6 +7,26 @@ import type { ScorecardSource } from "@/features/college-search/types";
 export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Bump this whenever a change would make an already-cached result wrong or
+ * outdated in a way the TTL alone won't catch — e.g. a ranking/tier
+ * classification change, a new or changed extraction field, a Scorecard
+ * query or filter change, or a rationale-wording change you want reflected
+ * immediately. Every cached document stores the version it was written
+ * under; on the next lookup, a mismatch is treated exactly like a stale
+ * (TTL-expired) entry — it's ignored and gets naturally overwritten by the
+ * next fresh generation for that prompt. No manual cache-clearing needed
+ * before shipping a logic change.
+ *
+ * Not needed for changes that don't affect what's stored or how it's
+ * computed (UI-only tweaks, styling, docs).
+ */
+export const CACHE_SCHEMA_VERSION = 1;
+
+export function isCacheVersionCurrent(cacheSchemaVersion: number | undefined): boolean {
+  return cacheSchemaVersion === CACHE_SCHEMA_VERSION;
+}
+
+/**
  * Decides whether a generate-list result is safe to persist/cache. A "mock"
  * result reflects a transient failure (missing key, network error, timeout —
  * see fetchColleges in scorecard.ts) that may already be resolved by the next

@@ -189,6 +189,18 @@ function SchoolCard({ college }: { college: RankedCollege }) {
           <Text style={styles.statLabel}>Out-of-State Tuition: </Text>
           {formatCurrency(college.outOfStateTuition)}
         </Text>
+        <Text style={styles.statItem}>
+          <Text style={styles.statLabel}>Net Price: </Text>
+          {formatCurrency(college.netPrice)}
+        </Text>
+        <Text style={styles.statItem}>
+          <Text style={styles.statLabel}>Completion Rate: </Text>
+          {college.completionRate !== null ? `${Math.round(college.completionRate * 100)}%` : "N/A"}
+        </Text>
+        <Text style={styles.statItem}>
+          <Text style={styles.statLabel}>Median Earnings (10yr): </Text>
+          {formatCurrency(college.medianEarnings)}
+        </Text>
       </View>
 
       <Text style={styles.rationale}>{college.rationale}</Text>

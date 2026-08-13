@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { hashRequest, isCacheFresh, shouldCacheResult } from "@/lib/request-cache";
+import {
+  CACHE_SCHEMA_VERSION,
+  hashRequest,
+  isCacheFresh,
+  isCacheVersionCurrent,
+  shouldCacheResult,
+} from "@/lib/request-cache";
 
 describe("hashRequest", () => {
   it("produces the same hash for identical notes", () => {
@@ -28,6 +34,20 @@ describe("isCacheFresh", () => {
   it("is stale once the TTL window has elapsed", () => {
     const createdAt = new Date(Date.now() - 120_000);
     expect(isCacheFresh(createdAt, 60_000)).toBe(false);
+  });
+});
+
+describe("isCacheVersionCurrent", () => {
+  it("is current when the stored version matches CACHE_SCHEMA_VERSION", () => {
+    expect(isCacheVersionCurrent(CACHE_SCHEMA_VERSION)).toBe(true);
+  });
+
+  it("is not current for an older version", () => {
+    expect(isCacheVersionCurrent(CACHE_SCHEMA_VERSION - 1)).toBe(false);
+  });
+
+  it("is not current for a document written before versioning existed (undefined)", () => {
+    expect(isCacheVersionCurrent(undefined)).toBe(false);
   });
 });
 

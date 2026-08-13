@@ -17,6 +17,18 @@ export interface College {
   satAverage: number | null;
   inStateTuition: number | null;
   outOfStateTuition: number | null;
+  /** Average price students actually pay after grants/scholarships — a more honest affordability
+   * signal than sticker tuition, especially when financial aid is a factor. */
+  netPrice: number | null;
+  /** 4-year completion rate (150% of normal time) for full-time, first-time students. */
+  completionRate: number | null;
+  /** Median earnings of graduates 10 years after entry. */
+  medianEarnings: number | null;
+  /** Share of this school's degrees awarded in the broad program category matching the student's
+   * preferred major(s) (e.g. "health" for nursing), 0-1. Null when no preferred major was given or
+   * the school doesn't report program-level data — never treated as "irrelevant" the way an explicit
+   * 0 is, since we can't confirm irrelevance from missing data. */
+  relevantProgramPercentage: number | null;
 }
 
 export type CollegeTier = "Safety" | "Target" | "Reach";
@@ -37,6 +49,8 @@ export interface ScorecardQueryParams {
   maxTuition?: number;
   /** Minimum school-average SAT filter, e.g. "average SAT over 1590" -> 1590. */
   minAverageSat?: number;
+  /** Canonical preferred majors (e.g. ["nursing"]) used to fetch and soft-filter by program relevance. */
+  preferredMajors?: string[];
 }
 
 /**

@@ -49,6 +49,20 @@ export function CollegeCard({ college }: { college: RankedCollege }) {
             <p className="text-xs uppercase tracking-wide">Out-of-State Tuition</p>
             <p className="font-medium text-foreground">{formatCurrency(college.outOfStateTuition)}</p>
           </div>
+          <div>
+            <p className="text-xs uppercase tracking-wide">Net Price (After Aid)</p>
+            <p className="font-medium text-foreground">{formatCurrency(college.netPrice)}</p>
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-wide">Completion Rate</p>
+            <p className="font-medium text-foreground">
+              {college.completionRate !== null ? `${Math.round(college.completionRate * 100)}%` : "N/A"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-wide">Median Earnings (10yr)</p>
+            <p className="font-medium text-foreground">{formatCurrency(college.medianEarnings)}</p>
+          </div>
         </div>
         <p className="mt-auto rounded-md bg-slate-50 p-2.5 text-xs text-slate-600">{college.rationale}</p>
       </CardContent>

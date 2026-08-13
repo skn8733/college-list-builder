@@ -42,6 +42,7 @@ export async function POST(request: NextRequest) {
     states: resolveQueryStates(profile),
     maxTuition: profile.maxTuition ?? undefined,
     minAverageSat: profile.minAverageSat ?? undefined,
+    preferredMajors: profile.preferredMajors,
   });
   const rankedColleges = rankColleges(profile, colleges);
 

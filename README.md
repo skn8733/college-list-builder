@@ -94,6 +94,17 @@ counselor-branded Safety / Target / Reach PDF report.
   `__range` query params, with a client-side `applyStrictFilters()` safety net behind them: a school
   with unknown tuition or average SAT is excluded rather than assumed to qualify, since a "strictly
   under budget" request can't be confirmed against missing data.
+- **Major relevance is a soft filter, never a hard "has this program" claim.** `preferredMajors` maps
+  to one of ~35 broad Scorecard `program_percentage` categories (e.g. "nursing" → "health") via
+  `MAJOR_TO_PROGRAM_CATEGORY` in `scorecard.ts`. A school reporting a confirmed 0% in every requested
+  category is excluded (this is how Caltech — 0% health-related degrees — stopped appearing for
+  nursing searches); a school with unknown data is kept, since missing data isn't confirmed
+  irrelevance. The 2-digit category is too broad to prove a school offers a *specific* major, so the
+  rationale is deliberately hedged ("awards roughly 11% of degrees in fields related to nursing"),
+  never "has a nursing program." Net price after aid, 4-year completion rate, and median earnings
+  10 years post-grad are fetched and displayed alongside admission rate/tuition for the same reason
+  sticker tuition alone was misleading for financial-aid cases — all three are real Scorecard fields,
+  not derived estimates.
 - **Ranking runs twice, on purpose.** The initial Safety/Target/Reach classification happens
   server-side in the API route. When a counselor edits an inferred badge (e.g. corrects the SAT
   score), `rankColleges` — a pure, dependency-free function — re-runs entirely in the browser against
@@ -121,6 +132,16 @@ counselor-branded Safety / Target / Reach PDF report.
   `requestHash` with a partial unique index (scoped to documents that have the field, so it doesn't
   collide with pre-caching legacy rows), and any cache error degrades to a normal fresh generation
   rather than failing the request.
+- **The cache carries a schema version, so shipping a logic change is safe by default.** The hash key
+  is only a fingerprint of the input text — it has no idea when ranking, extraction, or filtering
+  *logic* changes underneath it, so a stale-but-unexpired cache entry could otherwise keep serving a
+  pre-fix result for up to 24h after a deploy (this happened once, mid-development, and required
+  manually deleting the entry). Every cached document now stores the `CACHE_SCHEMA_VERSION` it was
+  written under (`src/lib/request-cache.ts`); a mismatch on lookup — including a legacy document from
+  before this field existed — is treated exactly like a TTL-expired entry: ignored, and naturally
+  overwritten by the next fresh generation. Bump that one constant whenever a change would make an
+  already-cached result wrong (a ranking change, a new extracted field, a filter change); no manual
+  cache-clearing needed before shipping.
 
 ## Privacy & de-identification
 
@@ -158,20 +179,23 @@ npm test
 npx vitest run
 ```
 
-212 tests across four files:
+231 tests across four files:
 
 - `__tests__/llm-parser.test.ts` — the heuristic student-note parser, LLM-response normalization
   (null-tolerant fields, off-schema shape rejection), and a data-driven matrix covering all 50 states
   (both full-name and abbreviation forms, including the 10 two-word states like "Rhode Island" and
   "West Virginia") plus combined multi-state sentences and budget/SAT-floor extraction.
-- `__tests__/scorecard.test.ts` — Scorecard URL construction (range filters, state-balance sort),
-  `applyStrictFilters`, and every `fetchColleges` outcome (missing key, network error, zero raw
-  results, results filtered down to zero by budget/SAT bounds, and a successful match) mapping to
-  the right `api`/`mock`/`empty` source.
+- `__tests__/scorecard.test.ts` — Scorecard URL construction (range filters, state-balance sort,
+  dynamic program-category fields), `resolveProgramCategories`, `applyStrictFilters` (budget/SAT
+  bounds and major-relevance exclusion), and every `fetchColleges` outcome (missing key, network
+  error, zero raw results, results filtered to zero, a successful match, and the end-to-end
+  Caltech/nursing major-relevance regression) mapping to the right `api`/`mock`/`empty` source.
 - `__tests__/scorecard-ranker.test.ts` — the Safety/Target/Reach ranking engine, including colleges
-  with missing SAT/admission data and fit-based sort ordering.
-- `__tests__/request-cache.test.ts` — request hashing, cache freshness, and the cache-write policy
-  (`shouldCacheResult`: never cache a mock-fallback result, do cache `api`/`empty`).
+  with missing SAT/admission data, fit-based sort ordering, and rationale personalization (major
+  relevance, target-state match, affordability — verifying each fires only when it should).
+- `__tests__/request-cache.test.ts` — request hashing, cache freshness, cache schema versioning
+  (`isCacheVersionCurrent`), and the cache-write policy (`shouldCacheResult`: never cache a
+  mock-fallback result, do cache `api`/`empty`).
 
 ### Build & lint
 

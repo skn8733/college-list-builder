@@ -64,13 +64,30 @@ function formatPercent(value: number | null): string {
   return value === null ? "an unreported admission rate" : `a ${Math.round(value * 100)}% admission rate`;
 }
 
+/** Below this share of degrees, a nonzero-but-tiny program presence isn't
+ * worth calling out as a meaningful fit signal in the rationale. */
+const MEANINGFUL_PROGRAM_SHARE = 0.03;
+
 /**
  * Appends a data-backed clause connecting the school to something the
- * student actually asked for (a target state, or affordability when
- * financial aid was flagged as a need). Never claims a major/program match,
- * since the Scorecard query used here doesn't carry field-of-study data.
+ * student actually asked for: major relevance (when the school reports a
+ * meaningful share of degrees in the mapped program category — see
+ * scorecard.ts's MAJOR_TO_PROGRAM_CATEGORY), a target state match, or
+ * affordability when financial aid was flagged as a need. The major clause
+ * is deliberately hedged ("fields related to X") rather than claiming the
+ * school "has" the specific program — the underlying data is a broad 2-digit
+ * CIP category, not confirmation of an exact major.
  */
 function buildFitClause(profile: StudentProfile, college: College): string {
+  if (
+    college.relevantProgramPercentage !== null &&
+    college.relevantProgramPercentage >= MEANINGFUL_PROGRAM_SHARE &&
+    profile.preferredMajors.length > 0
+  ) {
+    const percent = Math.round(college.relevantProgramPercentage * 100);
+    return ` It also awards roughly ${percent}% of degrees in fields related to ${profile.preferredMajors[0]}, consistent with the requested focus.`;
+  }
+
   if (college.state && profile.targetStates.includes(college.state)) {
     return ` It's also in ${college.state}, one of the requested target states.`;
   }

@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { applyStrictFilters, buildScorecardUrl, fetchColleges } from "@/features/college-search/services/scorecard";
+import {
+  applyStrictFilters,
+  buildScorecardUrl,
+  fetchColleges,
+  resolveProgramCategories,
+} from "@/features/college-search/services/scorecard";
 import type { College, ScorecardQueryParams } from "@/features/college-search/types";
 
 function makeCollege(overrides: Partial<College> = {}): College {
@@ -19,6 +24,10 @@ function makeCollege(overrides: Partial<College> = {}): College {
     satAverage: 1300,
     inStateTuition: 10000,
     outOfStateTuition: 25000,
+    netPrice: 8000,
+    completionRate: 0.8,
+    medianEarnings: 60000,
+    relevantProgramPercentage: null,
     ...overrides,
   };
 }
@@ -59,6 +68,43 @@ describe("buildScorecardUrl", () => {
 
     const multi = new URL(buildScorecardUrl({ states: ["RI", "MA"], perPage: 100, apiKey }));
     expect(multi.searchParams.get("sort")).toBe("latest.student.size:desc");
+  });
+
+  it("requests program_percentage fields for the given categories, and none when there are none", () => {
+    const withMajor = new URL(
+      buildScorecardUrl({ states: ["RI"], perPage: 100, apiKey, programCategories: ["health"] })
+    );
+    expect(withMajor.searchParams.get("fields")).toContain("latest.academics.program_percentage.health");
+
+    const withoutMajor = new URL(buildScorecardUrl({ states: ["RI"], perPage: 100, apiKey }));
+    expect(withoutMajor.searchParams.get("fields")).not.toContain("program_percentage");
+  });
+
+  it("always requests net price, completion rate, and median earnings", () => {
+    const url = new URL(buildScorecardUrl({ states: ["RI"], perPage: 100, apiKey }));
+    const fields = url.searchParams.get("fields") ?? "";
+    expect(fields).toContain("latest.cost.avg_net_price.overall");
+    expect(fields).toContain("latest.completion.completion_rate_4yr_150nt");
+    expect(fields).toContain("latest.earnings.10_yrs_after_entry.median");
+  });
+});
+
+describe("resolveProgramCategories", () => {
+  it("maps a known canonical major to its Scorecard program category", () => {
+    expect(resolveProgramCategories(["nursing"])).toEqual(["health"]);
+    expect(resolveProgramCategories(["marine biology"])).toEqual(["biological"]);
+  });
+
+  it("dedupes categories shared by multiple majors", () => {
+    expect(resolveProgramCategories(["biology", "marine biology"])).toEqual(["biological"]);
+  });
+
+  it("drops majors with no known category mapping instead of throwing", () => {
+    expect(resolveProgramCategories(["underwater basket weaving"])).toEqual([]);
+  });
+
+  it("returns an empty array for no preferred majors", () => {
+    expect(resolveProgramCategories([])).toEqual([]);
   });
 });
 
@@ -101,6 +147,35 @@ describe("applyStrictFilters", () => {
   it("returns the input unchanged when no bounds are set", () => {
     const colleges = [makeCollege({ id: "a" }), makeCollege({ id: "b" })];
     expect(applyStrictFilters(colleges, {})).toEqual(colleges);
+  });
+
+  it("excludes a school with a confirmed 0% share of the requested major's program category", () => {
+    // Regression test for the reported bug: Caltech (0% "health" programs)
+    // showing up for a nursing search.
+    const caltech = makeCollege({ id: "caltech", relevantProgramPercentage: 0 });
+    expect(applyStrictFilters([caltech], { preferredMajors: ["nursing"] })).toEqual([]);
+  });
+
+  it("keeps a school with unknown program-relevance data — null is not the same as confirmed irrelevant", () => {
+    const unknown = makeCollege({ id: "unknown", relevantProgramPercentage: null });
+    expect(applyStrictFilters([unknown], { preferredMajors: ["nursing"] })).toEqual([unknown]);
+  });
+
+  it("keeps a school with a nonzero share of the requested major's program category", () => {
+    const villanova = makeCollege({ id: "villanova", relevantProgramPercentage: 0.1085 });
+    expect(applyStrictFilters([villanova], { preferredMajors: ["nursing"] })).toEqual([villanova]);
+  });
+
+  it("does not apply the major filter when the requested major has no known category mapping", () => {
+    const college = makeCollege({ id: "a", relevantProgramPercentage: 0 });
+    expect(applyStrictFilters([college], { preferredMajors: ["underwater basket weaving"] })).toEqual([
+      college,
+    ]);
+  });
+
+  it("does not apply the major filter when no preferred majors were given", () => {
+    const college = makeCollege({ id: "a", relevantProgramPercentage: 0 });
+    expect(applyStrictFilters([college], {})).toEqual([college]);
   });
 });
 
@@ -208,5 +283,46 @@ describe("fetchColleges", () => {
     expect(result.source).toBe("api");
     expect(result.colleges).toHaveLength(1);
     expect(result.colleges[0].name).toBe("Affordable Elite College");
+  });
+
+  it("excludes a school with 0% relevance to the requested major (end-to-end Caltech/nursing regression)", async () => {
+    vi.stubEnv("COLLEGE_SCORECARD_API_KEY", "test-key");
+    mockFetchOnce({
+      ok: true,
+      results: [
+        {
+          id: 110404,
+          "school.name": "California Institute of Technology",
+          "school.city": "Pasadena",
+          "school.state": "CA",
+          "latest.admissions.admission_rate.overall": 0.03,
+          "latest.admissions.sat_scores.average.overall": 1560,
+          "latest.cost.tuition.in_state": 65898,
+          "latest.cost.tuition.out_of_state": 65898,
+          "latest.academics.program_percentage.health": 0,
+        },
+        {
+          id: 216597,
+          "school.name": "Villanova University",
+          "school.city": "Villanova",
+          "school.state": "PA",
+          "latest.admissions.admission_rate.overall": 0.3,
+          "latest.admissions.sat_scores.average.overall": 1350,
+          "latest.cost.tuition.in_state": 58000,
+          "latest.cost.tuition.out_of_state": 58000,
+          "latest.academics.program_percentage.health": 0.1085,
+        },
+      ],
+    });
+
+    const result = await fetchColleges({ states: ["CA", "PA"], preferredMajors: ["nursing"] });
+
+    expect(result.source).toBe("api");
+    const names = result.colleges.map((c) => c.name);
+    expect(names).not.toContain("California Institute of Technology");
+    expect(names).toContain("Villanova University");
+    expect(result.colleges.find((c) => c.name === "Villanova University")?.relevantProgramPercentage).toBeCloseTo(
+      0.1085
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { MongoClient, type Collection } from "mongodb";
 
-import { isCacheFresh } from "@/lib/request-cache";
+import { isCacheFresh, isCacheVersionCurrent, CACHE_SCHEMA_VERSION } from "@/lib/request-cache";
 import type { ExtractionSource, StudentProfile } from "@/features/counselor-input/types";
 import type { RankedCollege, ScorecardSource } from "@/features/college-search/types";
 
@@ -61,6 +61,10 @@ export interface CachedCollegeList {
   scorecardSource: ScorecardSource;
   createdAt: Date;
   hitCount: number;
+  /** See CACHE_SCHEMA_VERSION in request-cache.ts. Optional because documents
+   * written before this field existed won't have it — which correctly makes
+   * them a version mismatch (treated as a miss) rather than an error. */
+  cacheSchemaVersion?: number;
 }
 
 let indexesEnsured: Promise<void> | null = null;
@@ -101,9 +105,10 @@ export async function getCollegeListsCollection(): Promise<Collection<CachedColl
 
 /**
  * Looks up a previously-generated result by content hash of the student
- * notes. Returns null on a miss, a stale hit, or any Mongo error, so a cache
- * problem degrades to a normal fresh generation rather than failing the
- * request.
+ * notes. Returns null on a miss, a stale hit, a version mismatch (the result
+ * was written under an older CACHE_SCHEMA_VERSION — see request-cache.ts),
+ * or any Mongo error, so a cache problem degrades to a normal fresh
+ * generation rather than failing the request.
  */
 export async function findFreshCachedResult(
   requestHash: string,
@@ -112,7 +117,9 @@ export async function findFreshCachedResult(
   try {
     const collection = await getCollegeListsCollection();
     const doc = await collection.findOne({ requestHash });
-    if (!doc || !isCacheFresh(doc.createdAt, ttlMs)) return null;
+    if (!doc || !isCacheFresh(doc.createdAt, ttlMs) || !isCacheVersionCurrent(doc.cacheSchemaVersion)) {
+      return null;
+    }
 
     // Not awaited: a hit-count increment is telemetry, not something the
     // client needs to wait on before getting their (already-fetched) result.
@@ -139,7 +146,10 @@ export async function upsertCachedResult(
     const collection = await getCollegeListsCollection();
     await collection.updateOne(
       { requestHash },
-      { $set: { ...data, requestHash, createdAt: new Date() }, $setOnInsert: { hitCount: 0 } },
+      {
+        $set: { ...data, requestHash, createdAt: new Date(), cacheSchemaVersion: CACHE_SCHEMA_VERSION },
+        $setOnInsert: { hitCount: 0 },
+      },
       { upsert: true }
     );
     return true;
