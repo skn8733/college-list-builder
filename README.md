@@ -1,6 +1,6 @@
 # College List Builder
 
-An AI workspace for college counselors: paste free-form notes about a (synthetic) student, extract a
+An AI workspace for college counselors: paste free-form notes about a student, extract a
 structured profile, query real U.S. Department of Education admissions data, and generate a
 counselor-branded Safety / Target / Reach PDF report.
 
@@ -18,15 +18,18 @@ counselor-branded Safety / Target / Reach PDF report.
                     │  src/app/api/generate-list/route  │
                     └───────┬───────────────┬───────────┘
                             │               │
-             2. Parse notes │               │ 0. Cache lookup by
-                            │               │    hash(notes) first
+             2. Parse notes │               │ 0. Cache lookup (awaited,
+                            │               │    capped at 2.5s) first;
+                            │               │    write scheduled via
+                            │               │    after() post-response
                             ▼               ▼
               ┌─────────────────────┐   ┌──────────────────────────┐
               │  src/lib/llm.ts     │   │  src/lib/mongodb.ts       │
               │  LLM JSON parser    │   │  college_lists collection │
-              │  ↳ heuristic        │   │  (cache + persistence,    │
-              │    fallback         │   │   keyed on requestHash)   │
-              └──────────┬──────────┘   └──────────────────────────┘
+              │  ↳ shape guard      │   │  (cache + persistence,    │
+              │  ↳ heuristic        │   │   keyed on requestHash)   │
+              │    fallback         │   └──────────────────────────┘
+              └──────────┬──────────┘
                          │ StudentProfile
                          │ 3. Fetch + rank colleges
                          ▼
@@ -61,20 +64,36 @@ counselor-branded Safety / Target / Reach PDF report.
 - **Deterministic fallbacks for infrastructure failures, not for "no matches."** The LLM extractor
   and the Scorecard client fall back to synthetic, deterministic logic (a regex/keyword heuristic
   parser, and a bundled mock college dataset) whenever an API key is missing, the request errors, or
-  it times out (7s, via `AbortController`) — the app stays fully demoable with zero configured API
-  keys. But a *successful* Scorecard call that legitimately matches zero schools is reported as
-  `"empty"`, not silently backfilled with unrelated mock schools — the UI shows an actionable "try
-  broadening your filters" message instead, since substituting out-of-state synthetic schools for a
-  real, narrow query would misrepresent them as if they matched. A mock-fallback result is also never
-  cached (see below), since it reflects a transient condition that may already be resolved by the
-  next request.
+  it times out (7s, via `AbortController`, on both the Scorecard and the LLM call) — the app stays
+  fully demoable with zero configured API keys. But a _successful_ Scorecard call that legitimately
+  matches zero schools (either no raw results, or results that all get filtered out by a strict
+  budget/SAT-floor constraint — see below) is reported as `"empty"`, not silently backfilled with
+  unrelated mock schools — the UI shows an actionable "try broadening your filters" message instead,
+  since substituting out-of-state synthetic schools for a real, narrow query would misrepresent them
+  as if they matched. A mock-fallback result is also never cached (see below), since it reflects a
+  transient condition that may already be resolved by the next request.
+- **The LLM's response shape is validated, not just its field types.** Every field in the extraction
+  schema is optional/nullable (see below), which means a response sharing _none_ of the expected keys
+  would otherwise still "validate." That happened in practice: a command-phrased prompt ("Find a
+  college in Rhode Island...") got the model to answer literally with `{ colleges: [...] }` — a
+  hallucinated real school — instead of extracting fields. `looksLikeProfileResponse()` rejects any
+  response matching none of the expected top-level keys, forcing the heuristic fallback instead of
+  silently accepting an empty-looking "successful" extraction.
 - **Scorecard queries fetch percentile ranges, not just an average.** `fields=` requests the SAT
   25th/75th percentile fields (reading + math) the ranker uses for range-based Safety/Target/Reach
   classification, alongside the single `sat_scores.average.overall` value as supplementary display
   data — plus admission rate and tuition. `school.ownership` and `latest.student.size` are omitted;
   neither is read anywhere downstream. Multi-state queries (e.g. CA and TX) go out as one request with
   `school.state=CA,TX` rather than one request per state — simpler and cheaper on API quota, at the
-  cost of the two states sharing one page of results rather than each getting its own full page.
+  cost of the two states sharing one page of results rather than each getting its own full page;
+  sorting by `latest.student.size:desc` keeps that shared page reasonably balanced across states
+  (~67/33 in testing) instead of one state's schools crowding out the other entirely.
+- **Budget and school-selectivity filters are extracted from notes, not just admissions stats.**
+  `maxTuition` ("tuition under $1,000", "budget $25k") and `minAverageSat` ("average SAT over 1590" —
+  a school-level floor, distinct from the student's own `sat` field) go out as native Scorecard
+  `__range` query params, with a client-side `applyStrictFilters()` safety net behind them: a school
+  with unknown tuition or average SAT is excluded rather than assumed to qualify, since a "strictly
+  under budget" request can't be confirmed against missing data.
 - **Ranking runs twice, on purpose.** The initial Safety/Target/Reach classification happens
   server-side in the API route. When a counselor edits an inferred badge (e.g. corrects the SAT
   score), `rankColleges` — a pure, dependency-free function — re-runs entirely in the browser against
@@ -82,9 +101,18 @@ counselor-branded Safety / Target / Reach PDF report.
 - **Route handlers stay thin.** `src/app/api/generate-list/route.ts` only orchestrates: parse
   request → extract profile → fetch colleges → rank → optionally persist. All business logic lives in
   testable pure functions inside `src/features/*/services`.
-- **MongoDB persistence is best-effort.** If `MONGODB_URI` isn't set, or the write fails, the API
-  still returns a full response — persistence is a side effect, not a requirement for the counselor
-  workflow to function.
+- **MongoDB persistence is best-effort and off the response's critical path.** If `MONGODB_URI` isn't
+  set, or the write fails, the API still returns a full response — persistence is a side effect, not
+  a requirement for the counselor workflow to function. Two production-latency issues came from this
+  connection specifically: the Node driver's default `serverSelectionTimeoutMS` is 30 seconds, so an
+  unreachable Atlas cluster (confirmed in production: a `MongoServerSelectionError` from an
+  IP-allowlist mismatch) silently stalled every request for ~31s before falling through to the
+  fallback path — capped to 2.5s (`MONGO_CLIENT_OPTIONS` in `src/lib/mongodb.ts`) so a bad connection
+  fails fast instead. And the cache write on a miss was `await`ed before responding even though the
+  client doesn't need it — it's now scheduled via Next's `after()` (backed by Vercel's `waitUntil` in
+  production) so the response goes out as soon as the college list is computed, while the write still
+  reliably completes afterward instead of risking cutoff like a bare fire-and-forget call would.
+  Index creation and cache hit-count increments are similarly fire-and-forget, off the hot path.
 - **Identical requests are deduplicated and cached, not just persisted.** `college_lists` is keyed by
   a content hash of the (normalized) student notes (`src/lib/request-cache.ts`), with a 24-hour TTL.
   A repeat submission — a reviewer re-clicking "Generate," a quick-start template reused across
@@ -101,7 +129,8 @@ counselor-branded Safety / Target / Reach PDF report.
 - Counselors are responsible for ensuring any notes pasted into the workspace do not contain real
   student PII; the header banner reinforces "Synthetic Student Data Only" as a workflow reminder.
 - Generated PDF reports and MongoDB documents store only the structured profile fields the app
-  itself defines (GPA, SAT, states, majors, aid need, preferences) — no free-text notes are persisted.
+  itself defines (GPA, SAT, states, majors, aid need, preferences, tuition/SAT-floor filters) — no
+  free-text notes are persisted.
 
 ## Local development
 
@@ -124,13 +153,25 @@ To enable live data sources, copy the keys in `.env.local` and fill in:
 ### Testing
 
 ```bash
+npm test
+# or
 npx vitest run
 ```
 
-Tests cover the heuristic student-note parser (`__tests__/llm-parser.test.ts`), the
-Safety/Target/Reach ranking engine including colleges with missing SAT/admission data
-(`__tests__/scorecard-ranker.test.ts`), and the request-hashing/cache-freshness logic
-(`__tests__/request-cache.test.ts`).
+212 tests across four files:
+
+- `__tests__/llm-parser.test.ts` — the heuristic student-note parser, LLM-response normalization
+  (null-tolerant fields, off-schema shape rejection), and a data-driven matrix covering all 50 states
+  (both full-name and abbreviation forms, including the 10 two-word states like "Rhode Island" and
+  "West Virginia") plus combined multi-state sentences and budget/SAT-floor extraction.
+- `__tests__/scorecard.test.ts` — Scorecard URL construction (range filters, state-balance sort),
+  `applyStrictFilters`, and every `fetchColleges` outcome (missing key, network error, zero raw
+  results, results filtered down to zero by budget/SAT bounds, and a successful match) mapping to
+  the right `api`/`mock`/`empty` source.
+- `__tests__/scorecard-ranker.test.ts` — the Safety/Target/Reach ranking engine, including colleges
+  with missing SAT/admission data and fit-based sort ordering.
+- `__tests__/request-cache.test.ts` — request hashing, cache freshness, and the cache-write policy
+  (`shouldCacheResult`: never cache a mock-fallback result, do cache `api`/`empty`).
 
 ### Build & lint
 
