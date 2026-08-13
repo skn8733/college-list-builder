@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { z } from "zod";
 
 import { extractStudentProfile } from "@/lib/llm";
@@ -45,23 +45,33 @@ export async function POST(request: NextRequest) {
   });
   const rankedColleges = rankColleges(profile, colleges);
 
-  const savedToDb =
-    isMongoConfigured() && shouldCacheResult(scorecardSource)
-      ? await upsertCachedResult(requestHash, {
-          profile,
-          colleges: rankedColleges,
-          counselorName: counselorName ?? null,
-          extractionSource,
-          scorecardSource,
-        })
-      : false;
+  const willCache = isMongoConfigured() && shouldCacheResult(scorecardSource);
+  if (willCache) {
+    // Scheduled via after() rather than awaited: the client already has
+    // everything it needs once rankedColleges is computed, and shouldn't
+    // wait on a Mongo write on top of it. after() (backed by Vercel's
+    // waitUntil in production) still guarantees this runs to completion
+    // after the response is sent, unlike a bare fire-and-forget call that
+    // risks being cut off when the invocation suspends.
+    after(() =>
+      upsertCachedResult(requestHash, {
+        profile,
+        colleges: rankedColleges,
+        counselorName: counselorName ?? null,
+        extractionSource,
+        scorecardSource,
+      })
+    );
+  }
 
   return NextResponse.json({
     profile,
     colleges: rankedColleges,
     extractionSource,
     scorecardSource,
-    savedToDb,
+    // True when a cache write was scheduled, not a confirmation it has
+    // completed — the write happens after this response is already sent.
+    savedToDb: willCache,
     cached: false,
   });
 }

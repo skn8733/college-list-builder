@@ -366,27 +366,45 @@ function normalizeLlmProfile(parsed: LlmResponse, rawNotes: string): StudentProf
   };
 }
 
+const LLM_TIMEOUT_MS = 7000;
+
+/** Aborts the request after `timeoutMs` so a hung network call fails fast
+ * instead of blocking the whole /api/generate-list response. */
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function callLlmApi(rawNotes: string): Promise<StudentProfile> {
   const apiKey = process.env.LLM_API_KEY;
   const baseUrl = process.env.LLM_API_BASE_URL ?? "https://api.groq.com/openai/v1/chat/completions";
   const model = process.env.LLM_MODEL ?? "llama-3.3-70b-versatile";
 
-  const response = await fetch(baseUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+  const response = await fetchWithTimeout(
+    baseUrl,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: rawNotes },
+        ],
+      }),
     },
-    body: JSON.stringify({
-      model,
-      temperature: 0,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: rawNotes },
-      ],
-    }),
-  });
+    LLM_TIMEOUT_MS
+  );
 
   if (!response.ok) {
     throw new Error(`LLM request failed with status ${response.status}`);

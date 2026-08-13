@@ -7,6 +7,17 @@ import type { RankedCollege, ScorecardSource } from "@/features/college-search/t
 const MONGODB_URI = process.env.MONGODB_URI;
 const DB_NAME = process.env.MONGODB_DB_NAME ?? "college_list_builder";
 
+// The Node driver's default serverSelectionTimeoutMS is 30000ms — confirmed
+// in production Vercel logs as the exact cause of the 31-32s delay
+// (MongoServerSelectionError / SSL alert 80, Atlas unreachable from the
+// serverless host). Capping this bounds the worst case to ~2.5s instead,
+// after which the try/catch fallbacks already in place below take over.
+const MONGO_CLIENT_OPTIONS = {
+  serverSelectionTimeoutMS: 2500,
+  connectTimeoutMS: 2500,
+  socketTimeoutMS: 10000,
+};
+
 let clientPromise: Promise<MongoClient> | null = null;
 
 declare global {
@@ -20,13 +31,13 @@ function getClientPromise(): Promise<MongoClient> {
 
   if (process.env.NODE_ENV === "development") {
     if (!global._mongoClientPromise) {
-      global._mongoClientPromise = new MongoClient(MONGODB_URI).connect();
+      global._mongoClientPromise = new MongoClient(MONGODB_URI, MONGO_CLIENT_OPTIONS).connect();
     }
     return global._mongoClientPromise;
   }
 
   if (!clientPromise) {
-    clientPromise = new MongoClient(MONGODB_URI).connect();
+    clientPromise = new MongoClient(MONGODB_URI, MONGO_CLIENT_OPTIONS).connect();
   }
   return clientPromise;
 }
@@ -81,7 +92,10 @@ function ensureCollegeListIndexes(collection: Collection<CachedCollegeList>): Pr
 export async function getCollegeListsCollection(): Promise<Collection<CachedCollegeList>> {
   const db = await getDb();
   const collection = db.collection<CachedCollegeList>("college_lists");
-  await ensureCollegeListIndexes(collection);
+  // Not awaited: findOne/updateOne work fine before the index finishes
+  // building, so there's no reason to block every request on it — it only
+  // needs to happen once per warm container, off the hot path.
+  void ensureCollegeListIndexes(collection);
   return collection;
 }
 
@@ -100,7 +114,11 @@ export async function findFreshCachedResult(
     const doc = await collection.findOne({ requestHash });
     if (!doc || !isCacheFresh(doc.createdAt, ttlMs)) return null;
 
-    await collection.updateOne({ requestHash }, { $inc: { hitCount: 1 } });
+    // Not awaited: a hit-count increment is telemetry, not something the
+    // client needs to wait on before getting their (already-fetched) result.
+    collection.updateOne({ requestHash }, { $inc: { hitCount: 1 } }).catch((error) => {
+      console.error("Failed to increment cache hit count:", error);
+    });
     return doc;
   } catch (error) {
     console.error("MongoDB cache lookup failed, proceeding without cache:", error);
