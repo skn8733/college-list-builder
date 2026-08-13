@@ -58,10 +58,23 @@ counselor-branded Safety / Target / Reach PDF report.
   notes into a `StudentProfile` JSON shape. All admissions statistics (SAT percentiles, acceptance
   rates, tuition) come exclusively from `src/features/college-search/services/scorecard.ts`, never
   from the LLM, so the model cannot hallucinate a school's numbers.
-- **Deterministic fallbacks everywhere.** Both the LLM extractor and the Scorecard client fall back
-  to synthetic, deterministic logic (a regex/keyword heuristic parser, and a bundled mock college
-  dataset, respectively) whenever an API key is missing, the network call fails, or the upstream API
-  returns no results. The app is fully demoable with zero configured API keys.
+- **Deterministic fallbacks for infrastructure failures, not for "no matches."** The LLM extractor
+  and the Scorecard client fall back to synthetic, deterministic logic (a regex/keyword heuristic
+  parser, and a bundled mock college dataset) whenever an API key is missing, the request errors, or
+  it times out (7s, via `AbortController`) — the app stays fully demoable with zero configured API
+  keys. But a *successful* Scorecard call that legitimately matches zero schools is reported as
+  `"empty"`, not silently backfilled with unrelated mock schools — the UI shows an actionable "try
+  broadening your filters" message instead, since substituting out-of-state synthetic schools for a
+  real, narrow query would misrepresent them as if they matched. A mock-fallback result is also never
+  cached (see below), since it reflects a transient condition that may already be resolved by the
+  next request.
+- **Scorecard queries fetch percentile ranges, not just an average.** `fields=` requests the SAT
+  25th/75th percentile fields (reading + math) the ranker uses for range-based Safety/Target/Reach
+  classification, alongside the single `sat_scores.average.overall` value as supplementary display
+  data — plus admission rate and tuition. `school.ownership` and `latest.student.size` are omitted;
+  neither is read anywhere downstream. Multi-state queries (e.g. CA and TX) go out as one request with
+  `school.state=CA,TX` rather than one request per state — simpler and cheaper on API quota, at the
+  cost of the two states sharing one page of results rather than each getting its own full page.
 - **Ranking runs twice, on purpose.** The initial Safety/Target/Reach classification happens
   server-side in the API route. When a counselor edits an inferred badge (e.g. corrects the SAT
   score), `rankColleges` — a pure, dependency-free function — re-runs entirely in the browser against

@@ -15,7 +15,7 @@ interface GenerateListResponse {
   profile: StudentProfile;
   colleges: RankedCollege[];
   extractionSource: "llm" | "fallback";
-  scorecardSource: "api" | "mock";
+  scorecardSource: "api" | "mock" | "empty";
   cached: boolean;
   error?: string;
 }
@@ -25,6 +25,7 @@ export default function Home() {
   const [counselorName, setCounselorName] = useState("");
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [colleges, setColleges] = useState<RankedCollege[]>([]);
+  const [scorecardSource, setScorecardSource] = useState<"api" | "mock" | "empty" | null>(null);
   const [dataSourceNote, setDataSourceNote] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,12 +52,18 @@ export default function Home() {
       const elapsedMs = Math.round(performance.now() - startedAt);
       setProfile(data.profile);
       setColleges(data.colleges);
+      setScorecardSource(data.scorecardSource);
       setDataSourceNote(
         data.cached
           ? `⚡ Served from cache in ${elapsedMs}ms — skipped the LLM and College Scorecard calls for this repeat prompt.`
           : `Profile extracted via ${data.extractionSource === "llm" ? "LLM parser" : "heuristic fallback"} · ` +
-              `College data from ${data.scorecardSource === "api" ? "U.S. College Scorecard API" : "synthetic mock dataset"} ` +
-              `(${elapsedMs}ms).`
+              `College data from ${
+                data.scorecardSource === "api"
+                  ? "U.S. College Scorecard API"
+                  : data.scorecardSource === "empty"
+                    ? "U.S. College Scorecard API (no matches)"
+                    : "synthetic mock dataset"
+              } (${elapsedMs}ms).`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -104,7 +111,14 @@ export default function Home() {
             <PdfDownloadButton profile={profile} colleges={rankedColleges} counselorName={counselorName} />
           </div>
 
-          <CollegeResultsTable colleges={rankedColleges} />
+          {scorecardSource === "empty" ? (
+            <p className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-muted-foreground">
+              No schools matching your exact criteria were found. Try broadening your location or budget
+              filters.
+            </p>
+          ) : (
+            <CollegeResultsTable colleges={rankedColleges} />
+          )}
         </>
       )}
     </div>

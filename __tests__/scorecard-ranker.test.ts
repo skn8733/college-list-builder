@@ -14,6 +14,8 @@ function makeProfile(overrides: Partial<StudentProfile> = {}): StudentProfile {
     preferredMajors: [],
     financialAidNeed: false,
     preferenceTags: [],
+    maxTuition: null,
+    minAverageSat: null,
     ...overrides,
   };
 }
@@ -31,6 +33,7 @@ function makeCollege(overrides: Partial<College> = {}): College {
     satReading75: 700,
     satMath25: 600,
     satMath75: 700,
+    satAverage: 1300,
     inStateTuition: 10000,
     outOfStateTuition: 25000,
     ...overrides,

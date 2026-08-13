@@ -1,8 +1,23 @@
 import { createHash } from "crypto";
 
+import type { ScorecardSource } from "@/features/college-search/types";
+
 /** How long a cached generate-list result stays eligible to be served instead
  * of re-running LLM extraction and a Scorecard fetch. */
 export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Decides whether a generate-list result is safe to persist/cache. A "mock"
+ * result reflects a transient failure (missing key, network error, timeout —
+ * see fetchColleges in scorecard.ts) that may already be resolved by the next
+ * request; caching it would keep serving synthetic schools for this prompt's
+ * full TTL even after the real API starts working again. "api" (real data)
+ * and "empty" (a genuine, successful zero-match response) are both safe to
+ * cache — neither can go stale in a way that matters before the TTL expires.
+ */
+export function shouldCacheResult(scorecardSource: ScorecardSource): boolean {
+  return scorecardSource !== "mock";
+}
 
 /**
  * Produces a stable content hash for a set of student notes so identical (or

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hashRequest, isCacheFresh } from "@/lib/request-cache";
+import { hashRequest, isCacheFresh, shouldCacheResult } from "@/lib/request-cache";
 
 describe("hashRequest", () => {
   it("produces the same hash for identical notes", () => {
@@ -28,5 +28,19 @@ describe("isCacheFresh", () => {
   it("is stale once the TTL window has elapsed", () => {
     const createdAt = new Date(Date.now() - 120_000);
     expect(isCacheFresh(createdAt, 60_000)).toBe(false);
+  });
+});
+
+describe("shouldCacheResult", () => {
+  it("does not cache a mock-fallback result (missing key, network error, or timeout)", () => {
+    expect(shouldCacheResult("mock")).toBe(false);
+  });
+
+  it("caches a successful live API result", () => {
+    expect(shouldCacheResult("api")).toBe(true);
+  });
+
+  it("caches a genuine zero-match result (a successful call, not an error)", () => {
+    expect(shouldCacheResult("empty")).toBe(true);
   });
 });

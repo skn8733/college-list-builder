@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { extractStudentProfile } from "@/lib/llm";
 import { isMongoConfigured, findFreshCachedResult, upsertCachedResult } from "@/lib/mongodb";
-import { hashRequest, CACHE_TTL_MS } from "@/lib/request-cache";
+import { hashRequest, shouldCacheResult, CACHE_TTL_MS } from "@/lib/request-cache";
 import { fetchColleges, resolveQueryStates } from "@/features/college-search/services/scorecard";
 import { rankColleges } from "@/features/college-search/services/ranker";
 
@@ -38,18 +38,23 @@ export async function POST(request: NextRequest) {
   }
 
   const { profile, source: extractionSource } = await extractStudentProfile(rawNotes);
-  const { colleges, source: scorecardSource } = await fetchColleges({ states: resolveQueryStates(profile) });
+  const { colleges, source: scorecardSource } = await fetchColleges({
+    states: resolveQueryStates(profile),
+    maxTuition: profile.maxTuition ?? undefined,
+    minAverageSat: profile.minAverageSat ?? undefined,
+  });
   const rankedColleges = rankColleges(profile, colleges);
 
-  const savedToDb = isMongoConfigured()
-    ? await upsertCachedResult(requestHash, {
-        profile,
-        colleges: rankedColleges,
-        counselorName: counselorName ?? null,
-        extractionSource,
-        scorecardSource,
-      })
-    : false;
+  const savedToDb =
+    isMongoConfigured() && shouldCacheResult(scorecardSource)
+      ? await upsertCachedResult(requestHash, {
+          profile,
+          colleges: rankedColleges,
+          counselorName: counselorName ?? null,
+          extractionSource,
+          scorecardSource,
+        })
+      : false;
 
   return NextResponse.json({
     profile,
