@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { StudentProfile, StudentProfileExtraction } from "@/features/counselor-input/types";
+import { getEnv } from "@/lib/env";
 
 /**
  * All fields optional/nullable on purpose: LLMs frequently return `null` for a
@@ -366,7 +367,7 @@ function normalizeLlmProfile(parsed: LlmResponse, rawNotes: string): StudentProf
   };
 }
 
-const LLM_TIMEOUT_MS = 7000;
+const DEFAULT_LLM_TIMEOUT_MS = 7000;
 
 /** Aborts the request after `timeoutMs` so a hung network call fails fast
  * instead of blocking the whole /api/generate-list response. */
@@ -380,10 +381,11 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
-async function callLlmApi(rawNotes: string): Promise<StudentProfile> {
-  const apiKey = process.env.LLM_API_KEY;
-  const baseUrl = process.env.LLM_API_BASE_URL ?? "https://api.groq.com/openai/v1/chat/completions";
-  const model = process.env.LLM_MODEL ?? "llama-3.3-70b-versatile";
+async function callLlmApi(rawNotes: string, timeoutMs: number): Promise<StudentProfile> {
+  const env = getEnv();
+  const apiKey = env.LLM_API_KEY;
+  const baseUrl = env.LLM_API_BASE_URL ?? "https://api.groq.com/openai/v1/chat/completions";
+  const model = env.LLM_MODEL;
 
   const response = await fetchWithTimeout(
     baseUrl,
@@ -403,7 +405,7 @@ async function callLlmApi(rawNotes: string): Promise<StudentProfile> {
         ],
       }),
     },
-    LLM_TIMEOUT_MS
+    timeoutMs
   );
 
   if (!response.ok) {
@@ -432,18 +434,29 @@ async function callLlmApi(rawNotes: string): Promise<StudentProfile> {
   return normalizeLlmProfile(result.data, rawNotes);
 }
 
+export interface ExtractStudentProfileOptions {
+  timeoutMs?: number;
+}
+
 /**
  * Converts a counselor's free-form student notes into a strict StudentProfile.
  * Uses the configured LLM as a JSON parser only; falls back to a deterministic
  * heuristic extractor when no API key is configured or the LLM call fails.
  */
-export async function extractStudentProfile(rawNotes: string): Promise<StudentProfileExtraction> {
-  if (!process.env.LLM_API_KEY) {
+export async function extractStudentProfile(
+  rawNotes: string,
+  options: ExtractStudentProfileOptions = {}
+): Promise<StudentProfileExtraction> {
+  const env = getEnv();
+
+  if (!env.LLM_API_KEY) {
     return { profile: parseStudentProfileHeuristically(rawNotes), source: "fallback" };
   }
 
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS;
+
   try {
-    const profile = await callLlmApi(rawNotes);
+    const profile = await callLlmApi(rawNotes, timeoutMs);
     return { profile, source: "llm" };
   } catch (error) {
     console.error("LLM extraction failed, falling back to heuristic parser:", error);

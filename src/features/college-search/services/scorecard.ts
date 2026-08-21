@@ -1,9 +1,10 @@
 import { WARM_CLIMATE_STATES } from "@/lib/llm";
+import { getEnv } from "@/lib/env";
 import type { StudentProfile } from "@/features/counselor-input/types";
 import type { College, Ownership, ScorecardQueryParams, ScorecardResult } from "@/features/college-search/types";
 
 const SCORECARD_BASE_URL = "https://api.data.gov/ed/collegescorecard/v1/schools";
-const REQUEST_TIMEOUT_MS = 7000;
+const DEFAULT_SCORECARD_TIMEOUT_MS = 7000;
 
 // Fields fetched for every query, regardless of what the student asked for.
 const STATIC_FIELDS = [
@@ -211,9 +212,12 @@ export function buildScorecardUrl(options: BuildUrlOptions): string {
   return url.toString();
 }
 
-async function fetchScorecardResults(options: BuildUrlOptions): Promise<RawScorecardSchool[]> {
+async function fetchScorecardResults(
+  options: BuildUrlOptions,
+  timeoutMs: number
+): Promise<RawScorecardSchool[]> {
   const url = buildScorecardUrl(options);
-  const response = await fetchWithTimeout(url, REQUEST_TIMEOUT_MS);
+  const response = await fetchWithTimeout(url, timeoutMs);
   if (!response.ok) {
     throw new Error(`College Scorecard request failed with status ${response.status}`);
   }
@@ -278,8 +282,16 @@ function filterMockColleges(params: ScorecardQueryParams): College[] {
   return applyStrictFilters(colleges, params);
 }
 
-export async function fetchColleges(params: ScorecardQueryParams = {}): Promise<ScorecardResult> {
-  const apiKey = process.env.COLLEGE_SCORECARD_API_KEY;
+export interface FetchCollegesOptions {
+  timeoutMs?: number;
+}
+
+export async function fetchColleges(
+  params: ScorecardQueryParams = {},
+  options: FetchCollegesOptions = {}
+): Promise<ScorecardResult> {
+  const env = getEnv();
+  const apiKey = env.COLLEGE_SCORECARD_API_KEY;
 
   if (!apiKey) {
     console.warn("COLLEGE_SCORECARD_API_KEY is not set; using the mock college dataset.");
@@ -289,6 +301,7 @@ export async function fetchColleges(params: ScorecardQueryParams = {}): Promise<
   const states = params.states && params.states.length > 0 ? params.states : null;
   const perPage = params.perPage ?? 100;
   const programCategories = resolveProgramCategories(params.preferredMajors ?? []);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SCORECARD_TIMEOUT_MS;
 
   try {
     const rawResults = await fetchScorecardResults({
@@ -298,7 +311,7 @@ export async function fetchColleges(params: ScorecardQueryParams = {}): Promise<
       maxTuition: params.maxTuition,
       minAverageSat: params.minAverageSat,
       programCategories,
-    });
+    }, timeoutMs);
     const merged = dedupeById(rawResults);
 
     if (merged.length === 0) {

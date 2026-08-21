@@ -1,11 +1,17 @@
 import { MongoClient, type Collection } from "mongodb";
 
 import { isCacheFresh, isCacheVersionCurrent, CACHE_SCHEMA_VERSION } from "@/lib/request-cache";
+import { getEnv } from "@/lib/env";
 import type { ExtractionSource, StudentProfile } from "@/features/counselor-input/types";
 import type { RankedCollege, ScorecardSource } from "@/features/college-search/types";
 
-const MONGODB_URI = process.env.MONGODB_URI;
-const DB_NAME = process.env.MONGODB_DB_NAME ?? "college_list_builder";
+function getMongoUri(): string | undefined {
+  return getEnv().MONGODB_URI;
+}
+
+function getDbName(): string {
+  return getEnv().MONGODB_DB_NAME;
+}
 
 // The Node driver's default serverSelectionTimeoutMS is 30000ms — confirmed
 // in production Vercel logs as the exact cause of the 31-32s delay
@@ -25,31 +31,32 @@ declare global {
 }
 
 function getClientPromise(): Promise<MongoClient> {
-  if (!MONGODB_URI) {
+  const mongoUri = getMongoUri();
+  if (!mongoUri) {
     throw new Error("MONGODB_URI is not set");
   }
 
-  if (process.env.NODE_ENV === "development") {
+  if (getEnv().NODE_ENV === "development") {
     if (!global._mongoClientPromise) {
-      global._mongoClientPromise = new MongoClient(MONGODB_URI, MONGO_CLIENT_OPTIONS).connect();
+      global._mongoClientPromise = new MongoClient(mongoUri, MONGO_CLIENT_OPTIONS).connect();
     }
     return global._mongoClientPromise;
   }
 
   if (!clientPromise) {
-    clientPromise = new MongoClient(MONGODB_URI, MONGO_CLIENT_OPTIONS).connect();
+    clientPromise = new MongoClient(mongoUri, MONGO_CLIENT_OPTIONS).connect();
   }
   return clientPromise;
 }
 
 /** Returns true when a MONGODB_URI is configured for this environment. */
 export function isMongoConfigured(): boolean {
-  return Boolean(MONGODB_URI);
+  return Boolean(getMongoUri());
 }
 
 export async function getDb() {
   const client = await getClientPromise();
-  return client.db(DB_NAME);
+  return client.db(getDbName());
 }
 
 export interface CachedCollegeList {
